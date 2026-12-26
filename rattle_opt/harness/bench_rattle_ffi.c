@@ -38,6 +38,21 @@ static int cmp_double(const void *a, const void *b) {
     return (da > db) - (da < db);
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static c_float call_dot_dyn(const c_float *v1, const c_float *v2, int n) {
+    return daqp_dot_inline(v1, v2, n);
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void call_m_times_dyn(const c_float *M, const c_float *x, int rows, int n,
+                             c_float *y, c_float *y2) {
+    daqp_M_times(M, x, rows, n, y, y2);
+}
+
 static double median_of(double *arr, int n) {
     qsort(arr, (size_t)n, sizeof(double), cmp_double);
     return arr[n / 2];
@@ -143,13 +158,13 @@ int main(int argc, char **argv) {
     double *times = (double *)malloc((size_t)rounds * sizeof(double));
     volatile double sink = 0;
 
-    /* 1. Native C arm */
-    for (int w = 0; w < 200; w++) daqp_M_times(M, x, R, N, y, NULL);
+    /* 1. Native C arm (dynamic-shape noinline calls matching daqp_compute_Mu) */
+    for (int w = 0; w < 200; w++) call_m_times_dyn(M, x, R, N, y, NULL);
 
     for (int r = 0; r < rounds; r++) {
         double t0 = now_ns();
         double acc = 0;
-        for (int k = 0; k < 20000; k++) acc += daqp_dot_inline(M + (k & 255) * N, x, N);
+        for (int k = 0; k < 20000; k++) acc += call_dot_dyn(M + (k & 255) * N, x, N);
         times[r] = (now_ns() - t0) / 20000.0;
         sink += acc;
     }
@@ -157,7 +172,7 @@ int main(int argc, char **argv) {
 
     for (int r = 0; r < rounds; r++) {
         double t0 = now_ns();
-        for (int k = 0; k < 2000; k++) { daqp_M_times(M, x, 64, 32, y, NULL); x[0] += 1e-12; }
+        for (int k = 0; k < 2000; k++) { call_m_times_dyn(M, x, 64, 32, y, NULL); x[0] += 1e-12; }
         times[r] = (now_ns() - t0) / 2000.0;
         sink += y[0];
     }
@@ -165,7 +180,7 @@ int main(int argc, char **argv) {
 
     for (int r = 0; r < rounds; r++) {
         double t0 = now_ns();
-        for (int k = 0; k < 500; k++) { daqp_M_times(M, x, 256, 64, y, NULL); x[0] += 1e-12; }
+        for (int k = 0; k < 500; k++) { call_m_times_dyn(M, x, 256, 64, y, NULL); x[0] += 1e-12; }
         times[r] = (now_ns() - t0) / 500.0;
         sink += y[0];
     }
@@ -173,7 +188,7 @@ int main(int argc, char **argv) {
 
     for (int r = 0; r < rounds; r++) {
         double t0 = now_ns();
-        for (int k = 0; k < 500; k++) { daqp_M_times(M, x, 256, 64, y, y2); x[0] += 1e-12; }
+        for (int k = 0; k < 500; k++) { call_m_times_dyn(M, x, 256, 64, y, y2); x[0] += 1e-12; }
         times[r] = (now_ns() - t0) / 500.0;
         sink += y2[0];
     }
