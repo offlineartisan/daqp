@@ -1,0 +1,1 @@
+Speed up daqp_dot_inline and daqp_M_times with AVX2+FMA dispatch and 4-way unrolling
