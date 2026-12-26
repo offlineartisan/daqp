@@ -18,23 +18,23 @@ trap 'rm -rf "$WORK_BASE"' EXIT
 echo "=== [1/8] Portable Rattle proofs, 0-axiom check, dup_scan, libdaqp_rattle.so ==="
 (
     cd "$RO_DIR"
-    bazel test --disk_cache="$CACHE" @rattle_dsp_proofs//dsp_core:dsp_core_test //base/... //opt/...
-    bazel build --disk_cache="$CACHE" //:daqp_bridge //:libdaqp_rattle.so
+    bazel test --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$CACHE" @rattle_dsp_proofs//dsp_core:dsp_core_test //base/... //opt/...
+    bazel build --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$CACHE" //:daqp_bridge //:libdaqp_rattle.so
     mkdir -p build
     cp -f bazel-bin/libdaqp_rattle.so build/
     bazel shutdown
 )
 if grep -rnE '^[[:space:]]*(axiom|unproved)\b|proved[[:space:]]*=[[:space:]]*False|\badmit\b' \
     "$RO_DIR/base" "$RO_DIR/opt" "$RO_DIR/src" "$RO_DIR/proofs" \
-    /home/offlineartisan/rattle/proofs/dsp_core/specs \
-    /home/offlineartisan/rattle/proofs/dsp_core/lemmas \
-    /home/offlineartisan/rattle/proofs/dsp_core/proofs \
-    /home/offlineartisan/rattle/proofs/dsp_core/src; then
+    ${RATTLE_DSP:-$HOME/rattle}/proofs/dsp_core/specs \
+    ${RATTLE_DSP:-$HOME/rattle}/proofs/dsp_core/lemmas \
+    ${RATTLE_DSP:-$HOME/rattle}/proofs/dsp_core/proofs \
+    ${RATTLE_DSP:-$HOME/rattle}/proofs/dsp_core/src; then
     echo "FAIL: found forbidden axiom/unproved token"
     exit 1
 fi
 echo "0-axiom check: PASS"
-DUP_OUT="$(python3 /home/offlineartisan/rattle/docs/dsp/tools/dup_scan.py --min 2 --extra "$RO_DIR")"
+DUP_OUT="$(python3 ${RATTLE_DSP:-$HOME/rattle}/docs/dsp/tools/dup_scan.py --min 2 --extra "$RO_DIR")"
 echo "$DUP_OUT"
 if echo "$DUP_OUT" | grep -q "daqp_"; then
     echo "FAIL: duplicate declaration detected"
