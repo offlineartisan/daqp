@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.daqp_base.crate.given use
+    daqp_dot_base-given, daqp_m_times_accum_base-given, daqp_m_times_base-given
+from Rattle.daqp_base.specs use clane_f64, daqp_dot_seq64, lane_f64
+from RattleIeee.Arithmetic use add
+from RattleIeee.Float use binary64, canonicalize
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub daqp_dot_base {𝓁} : daqp_dot_base-given {𝓁, _}
+daqp_dot_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (canonicalize now.sum ≡ daqp_dot_seq64 now.v1.now now.v2.now 0 0 now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub daqp_m_times_base {𝓁} : daqp_m_times_base-given {𝓁, _}
+daqp_m_times_base = record {
+  loop-row = λ now.
+    (now.row ≤ now.rows)
+    × (length now.y.old ≡ length now.args.y.old)
+    × ((r : ℕ) → r < now.row → clane_f64 now.y.old r ≡ daqp_dot_seq64 now.m.now now.x.now (r * now.n) 0 now.n);
+  loop-row-measure = λ now. now.rows - now.row;
+  loop-k = λ now.
+    (now.k ≤ now.n)
+    × (canonicalize now.sum ≡ daqp_dot_seq64 now.m.now now.x.now (now.row * now.n) 0 now.k);
+  loop-k-measure = λ now. now.n - now.k;
+}
+
+abbrev pub daqp_m_times_accum_base {𝓁} : daqp_m_times_accum_base-given {𝓁, _}
+daqp_m_times_accum_base = record {
+  loop-row = λ now.
+    (now.row ≤ now.rows)
+    × (length now.y.old ≡ length now.args.y.old)
+    × (length now.y2.old ≡ length now.args.y2.old)
+    × ((r : ℕ) → r < now.row →
+        clane_f64 now.y.old r ≡ add binary64 (lane_f64 now.args.y.old r) (daqp_dot_seq64 now.m.now now.x.now (r * now.n) 0 now.n))
+    × ((r : ℕ) → now.row ≤ r → lane_f64 now.y.old r ≡ lane_f64 now.args.y.old r)
+    × ((r : ℕ) → r < now.row →
+        clane_f64 now.y2.old r ≡ add binary64 (lane_f64 now.args.y2.old r) (daqp_dot_seq64 now.m.now now.x.now (r * now.n) 0 now.n))
+    × ((r : ℕ) → now.row ≤ r → lane_f64 now.y2.old r ≡ lane_f64 now.args.y2.old r);
+  loop-row-measure = λ now. now.rows - now.row;
+  loop-k = λ now.
+    (now.k ≤ now.n)
+    × (canonicalize now.sum ≡ daqp_dot_seq64 now.m.now now.x.now (now.row * now.n) 0 now.k);
+  loop-k-measure = λ now. now.n - now.k;
+}

@@ -1,0 +1,182 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.daqp_opt.crate.given use
+    daqp_dot_opt-given, daqp_m_times_accum_opt-given, daqp_m_times_opt-given,
+    daqp_row_dot_opt-given
+from Rattle.daqp_opt.specs use
+    clane_f64, daqp_dot_simd4_fma64, daqp_dot_tail_fma64, daqp_lane4_fma64, lane_f64
+from RattleIeee.Arithmetic use add
+from RattleIeee.Float use binary64, canonicalize
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub daqp_dot_opt {𝓁} : daqp_dot_opt-given {𝓁, _}
+daqp_dot_opt = record {
+  loop-b = λ now.
+    (now.b ≤ now.chunks)
+    × ((l : ℕ) → l < 4 → clane_f64 now.acc l ≡ daqp_lane4_fma64 now.v1.now now.v2.now 0 0 l now.b);
+  loop-b-measure = λ now. now.chunks - now.b;
+  loop-r = λ now.
+    (now.r ≤ now.rem)
+    × (canonicalize now.sum
+       ≡ daqp_dot_tail_fma64 now.v1.now now.v2.now 0 0
+           (add binary64
+             (add binary64
+               (daqp_lane4_fma64 now.v1.now now.v2.now 0 0 0 now.chunks)
+               (daqp_lane4_fma64 now.v1.now now.v2.now 0 0 1 now.chunks))
+             (add binary64
+               (daqp_lane4_fma64 now.v1.now now.v2.now 0 0 2 now.chunks)
+               (daqp_lane4_fma64 now.v1.now now.v2.now 0 0 3 now.chunks)))
+           now.start now.r);
+  loop-r-measure = λ now. now.rem - now.r;
+}
+
+abbrev pub daqp_row_dot_opt {𝓁} : daqp_row_dot_opt-given {𝓁, _}
+daqp_row_dot_opt = record {
+  loop-b = λ now.
+    (now.b ≤ now.chunks)
+    × ((l : ℕ) → l < 4 →
+        clane_f64 now.acc l ≡ daqp_lane4_fma64 now.m.now now.x.now now.row_off 0 l now.b);
+  loop-b-measure = λ now. now.chunks - now.b;
+  loop-r = λ now.
+    (now.r ≤ now.rem)
+    × (canonicalize now.sum
+       ≡ daqp_dot_tail_fma64 now.m.now now.x.now now.row_off 0
+           (add binary64
+             (add binary64
+               (daqp_lane4_fma64 now.m.now now.x.now now.row_off 0 0 now.chunks)
+               (daqp_lane4_fma64 now.m.now now.x.now now.row_off 0 1 now.chunks))
+             (add binary64
+               (daqp_lane4_fma64 now.m.now now.x.now now.row_off 0 2 now.chunks)
+               (daqp_lane4_fma64 now.m.now now.x.now now.row_off 0 3 now.chunks)))
+           now.start now.r);
+  loop-r-measure = λ now. now.rem - now.r;
+}
+
+abbrev pub daqp_m_times_opt {𝓁} : daqp_m_times_opt-given {𝓁, _}
+daqp_m_times_opt = record {
+  loop-row = λ now.
+    (now.row ≤ now.rows)
+    × (length now.y.old ≡ length now.args.y.old)
+    × ((r : ℕ) → r < now.row →
+        clane_f64 now.y.old r ≡ daqp_dot_simd4_fma64 now.m.now now.x.now (r * now.n) 0 now.n);
+  loop-row-measure = λ now. now.rows - now.row;
+  loop-b = λ now.
+    (now.b ≤ now.chunks)
+    × ((l : ℕ) → l < 4 → clane_f64 now.s0 l ≡ daqp_lane4_fma64 now.m.now now.x.now now.r0 0 l now.b)
+    × ((l : ℕ) → l < 4 → clane_f64 now.s1 l ≡ daqp_lane4_fma64 now.m.now now.x.now now.r1 0 l now.b)
+    × ((l : ℕ) → l < 4 → clane_f64 now.s2 l ≡ daqp_lane4_fma64 now.m.now now.x.now now.r2 0 l now.b)
+    × ((l : ℕ) → l < 4 → clane_f64 now.s3 l ≡ daqp_lane4_fma64 now.m.now now.x.now now.r3 0 l now.b);
+  loop-b-measure = λ now. now.chunks - now.b;
+  loop-t = λ now.
+    (now.t ≤ now.rem)
+    × (canonicalize now.sum0
+       ≡ daqp_dot_tail_fma64 now.m.now now.x.now now.r0 0
+           (add binary64
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r0 0 0 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r0 0 1 now.chunks))
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r0 0 2 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r0 0 3 now.chunks)))
+           now.start now.t)
+    × (canonicalize now.sum1
+       ≡ daqp_dot_tail_fma64 now.m.now now.x.now now.r1 0
+           (add binary64
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r1 0 0 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r1 0 1 now.chunks))
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r1 0 2 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r1 0 3 now.chunks)))
+           now.start now.t)
+    × (canonicalize now.sum2
+       ≡ daqp_dot_tail_fma64 now.m.now now.x.now now.r2 0
+           (add binary64
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r2 0 0 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r2 0 1 now.chunks))
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r2 0 2 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r2 0 3 now.chunks)))
+           now.start now.t)
+    × (canonicalize now.sum3
+       ≡ daqp_dot_tail_fma64 now.m.now now.x.now now.r3 0
+           (add binary64
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r3 0 0 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r3 0 1 now.chunks))
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r3 0 2 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r3 0 3 now.chunks)))
+           now.start now.t);
+  loop-t-measure = λ now. now.rem - now.t;
+  loop-row-2 = λ now.
+    (now.row ≤ now.rows)
+    × (length now.y.old ≡ length now.args.y.old)
+    × ((r : ℕ) → r < now.row →
+        clane_f64 now.y.old r ≡ daqp_dot_simd4_fma64 now.m.now now.x.now (r * now.n) 0 now.n);
+  loop-row-2-measure = λ now. now.rows - now.row;
+}
+
+abbrev pub daqp_m_times_accum_opt {𝓁} : daqp_m_times_accum_opt-given {𝓁, _}
+daqp_m_times_accum_opt = record {
+  loop-row = λ now.
+    (now.row ≤ now.rows)
+    × (length now.y.old ≡ length now.args.y.old)
+    × (length now.y2.old ≡ length now.args.y2.old)
+    × ((r : ℕ) → r < now.row →
+        clane_f64 now.y.old r ≡ add binary64 (lane_f64 now.args.y.old r) (daqp_dot_simd4_fma64 now.m.now now.x.now (r * now.n) 0 now.n))
+    × ((r : ℕ) → now.row ≤ r → lane_f64 now.y.old r ≡ lane_f64 now.args.y.old r)
+    × ((r : ℕ) → r < now.row →
+        clane_f64 now.y2.old r ≡ add binary64 (lane_f64 now.args.y2.old r) (daqp_dot_simd4_fma64 now.m.now now.x.now (r * now.n) 0 now.n))
+    × ((r : ℕ) → now.row ≤ r → lane_f64 now.y2.old r ≡ lane_f64 now.args.y2.old r);
+  loop-row-measure = λ now. now.rows - now.row;
+  loop-b = λ now.
+    (now.b ≤ now.chunks)
+    × ((l : ℕ) → l < 4 → clane_f64 now.s0 l ≡ daqp_lane4_fma64 now.m.now now.x.now now.r0 0 l now.b)
+    × ((l : ℕ) → l < 4 → clane_f64 now.s1 l ≡ daqp_lane4_fma64 now.m.now now.x.now now.r1 0 l now.b)
+    × ((l : ℕ) → l < 4 → clane_f64 now.s2 l ≡ daqp_lane4_fma64 now.m.now now.x.now now.r2 0 l now.b)
+    × ((l : ℕ) → l < 4 → clane_f64 now.s3 l ≡ daqp_lane4_fma64 now.m.now now.x.now now.r3 0 l now.b);
+  loop-b-measure = λ now. now.chunks - now.b;
+  loop-t = λ now.
+    (now.t ≤ now.rem)
+    × (canonicalize now.sum0
+       ≡ daqp_dot_tail_fma64 now.m.now now.x.now now.r0 0
+           (add binary64
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r0 0 0 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r0 0 1 now.chunks))
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r0 0 2 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r0 0 3 now.chunks)))
+           now.start now.t)
+    × (canonicalize now.sum1
+       ≡ daqp_dot_tail_fma64 now.m.now now.x.now now.r1 0
+           (add binary64
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r1 0 0 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r1 0 1 now.chunks))
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r1 0 2 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r1 0 3 now.chunks)))
+           now.start now.t)
+    × (canonicalize now.sum2
+       ≡ daqp_dot_tail_fma64 now.m.now now.x.now now.r2 0
+           (add binary64
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r2 0 0 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r2 0 1 now.chunks))
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r2 0 2 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r2 0 3 now.chunks)))
+           now.start now.t)
+    × (canonicalize now.sum3
+       ≡ daqp_dot_tail_fma64 now.m.now now.x.now now.r3 0
+           (add binary64
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r3 0 0 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r3 0 1 now.chunks))
+             (add binary64 (daqp_lane4_fma64 now.m.now now.x.now now.r3 0 2 now.chunks)
+                           (daqp_lane4_fma64 now.m.now now.x.now now.r3 0 3 now.chunks)))
+           now.start now.t);
+  loop-t-measure = λ now. now.rem - now.t;
+  loop-row-2 = λ now.
+    (now.row ≤ now.rows)
+    × (length now.y.old ≡ length now.args.y.old)
+    × (length now.y2.old ≡ length now.args.y2.old)
+    × ((r : ℕ) → r < now.row →
+        clane_f64 now.y.old r ≡ add binary64 (lane_f64 now.args.y.old r) (daqp_dot_simd4_fma64 now.m.now now.x.now (r * now.n) 0 now.n))
+    × ((r : ℕ) → now.row ≤ r → lane_f64 now.y.old r ≡ lane_f64 now.args.y.old r)
+    × ((r : ℕ) → r < now.row →
+        clane_f64 now.y2.old r ≡ add binary64 (lane_f64 now.args.y2.old r) (daqp_dot_simd4_fma64 now.m.now now.x.now (r * now.n) 0 now.n))
+    × ((r : ℕ) → now.row ≤ r → lane_f64 now.y2.old r ≡ lane_f64 now.args.y2.old r);
+  loop-row-2-measure = λ now. now.rows - now.row;
+}

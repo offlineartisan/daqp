@@ -1,0 +1,14 @@
+-- Exact IEEE-754 binary64 scalar specifications for DAQP baseline kernels (`daqp_base`).
+-- Reuses `dsp_core` primitives (`fir_mac64`, `zero64`, `lane_f64`, `clane_f64`).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.dsp_core.specs.Dot use fir_mac64
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, zero64
+from RattleIeee.Float use Float
+from std.List use List
+
+-- Sequential left-to-right binary64 dot product of `v1[o1 .. o1+k]` and `v2[o2 .. o2+k]`.
+abbrev pub daqp_dot_seq64 : List Float → List Float → ℕ → ℕ → ℕ → Float
+daqp_dot_seq64 _ _ _ _ zero = zero64
+daqp_dot_seq64 v1 v2 o1 o2 (suc k) =
+    fir_mac64 (daqp_dot_seq64 v1 v2 o1 o2 k) (lane_f64 v1 (o1 + k)) (lane_f64 v2 (o2 + k))

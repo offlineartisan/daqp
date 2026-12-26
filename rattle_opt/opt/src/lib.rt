@@ -1,0 +1,370 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Roofline-optimized 4-row blocked AVX2+FMA (`f64x4`) kernels for DAQP
+//! (`include/factorization.h`), reusing `@rattle_dsp_proofs//dsp_core` primitives:
+//! `load_f64x4`, `store_f64x4`, `fir_mac_fma_f64x4`, `fir_mac_fma64`, `dot4_fma64`,
+//! `dot4_fma_f64x4`, and `add64`.
+//!
+//! Algebraic equivalence over Q (`dot_4way_eq_seq_q`) and Regime C forward-error
+//! bounds (`Near`/`Estimate`) are proved in `opt/proofs/DotContract.antt`.
+
+use core::simd::prelude::*;
+use dsp_core::{
+    add64, dot4_fma64, dot4_fma_f64x4, fir_mac_fma64, fir_mac_fma_f64x4, load_f64x4, store_f64x4,
+};
+
+ghost { from RattleIeee.Arithmetic use add };
+ghost { from RattleIeee.Float use binary64, canonicalize };
+
+/// Exact 4-element FMA dot product delegating to `dsp_core::dot4_fma64`.
+#[inline(always)]
+pub fn daqp_dot4_scalar_opt(v1: &[f64], v2: &[f64]) -> f64
+    requires { (4 ≤ length v1.now) × (4 ≤ length v2.now) }
+    ensures {
+        canonicalize result
+        ≡ specs.dot4_fma64
+            (specs.lane_f64 v1.now 0) (specs.lane_f64 v1.now 1)
+            (specs.lane_f64 v1.now 2) (specs.lane_f64 v1.now 3)
+            (specs.lane_f64 v2.now 0) (specs.lane_f64 v2.now 1)
+            (specs.lane_f64 v2.now 2) (specs.lane_f64 v2.now 3)
+    }
+{
+    dot4_fma64(v1[0], v1[1], v1[2], v1[3], v2[0], v2[1], v2[2], v2[3])
+}
+
+/// 4-row x 4-col fused dot product across 4 SIMD lanes delegating to `dsp_core::dot4_fma_f64x4`.
+#[inline(always)]
+pub fn daqp_dot4_rows_opt(
+    c0: f64x4,
+    c1: f64x4,
+    c2: f64x4,
+    c3: f64x4,
+    x0: f64,
+    x1: f64,
+    x2: f64,
+    x3: f64,
+) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+            ≡ specs.dot4_fma64
+                (specs.lane_f64 c0 l) (specs.lane_f64 c1 l)
+                (specs.lane_f64 c2 l) (specs.lane_f64 c3 l)
+                x0 x1 x2 x3
+    }
+{
+    dot4_fma_f64x4(
+        c0,
+        c1,
+        c2,
+        c3,
+        f64x4::splat(x0),
+        f64x4::splat(x1),
+        f64x4::splat(x2),
+        f64x4::splat(x3),
+    )
+}
+
+#[inline(always)]
+fn hsum_f64x4(v: f64x4) -> f64
+    ensures {
+        canonicalize result
+        ≡ add binary64
+            (add binary64 (specs.lane_f64 v 0) (specs.lane_f64 v 1))
+            (add binary64 (specs.lane_f64 v 2) (specs.lane_f64 v 3))
+    }
+{
+    let a = v.to_array();
+    add64(add64(a[0], a[1]), add64(a[2], a[3]))
+}
+
+/// 4-way AVX2+FMA dot product (`f64x4` main loop + scalar FMA tail).
+#[inline(never)]
+pub fn daqp_dot_opt(v1: &[f64], v2: &[f64], n: usize) -> f64
+    requires {
+        (n ≤ 65536)
+        × (n ≤ length v1.now)
+        × (n ≤ length v2.now)
+    }
+    ensures { canonicalize result ≡ specs.daqp_dot_simd4_fma64 v1.now v2.now 0 0 n }
+{
+    let chunks = n / 4;
+    let mut acc = f64x4::splat(0.0);
+    let mut b: usize = 0;
+    while b < chunks {
+        let off = b * 4;
+        let a = load_f64x4(v1, off);
+        let x = load_f64x4(v2, off);
+        acc = fir_mac_fma_f64x4(acc, a, x);
+        b += 1;
+    }
+    let mut sum = hsum_f64x4(acc);
+    let start = chunks * 4;
+    let rem = n - start;
+    let mut r: usize = 0;
+    while r < rem {
+        sum = fir_mac_fma64(sum, v1[start + r], v2[start + r]);
+        r += 1;
+    }
+    sum
+}
+
+/// Internal slice-offset dot helper for tail rows in `daqp_m_times_opt`.
+#[inline(always)]
+fn daqp_row_dot_opt(m: &[f64], row_off: usize, x: &[f64], n: usize) -> f64
+    requires {
+        (n ≤ 4096)
+        × (row_off + n ≤ length m.now)
+        × (n ≤ length x.now)
+    }
+    ensures { canonicalize result ≡ specs.daqp_dot_simd4_fma64 m.now x.now row_off 0 n }
+{
+    let chunks = n / 4;
+    let mut acc = f64x4::splat(0.0);
+    let mut b: usize = 0;
+    while b < chunks {
+        let off = b * 4;
+        let a = load_f64x4(m, row_off + off);
+        let vx = load_f64x4(x, off);
+        acc = fir_mac_fma_f64x4(acc, a, vx);
+        b += 1;
+    }
+    let mut sum = hsum_f64x4(acc);
+    let start = chunks * 4;
+    let rem = n - start;
+    let mut r: usize = 0;
+    while r < rem {
+        sum = fir_mac_fma64(sum, m[row_off + start + r], x[start + r]);
+        r += 1;
+    }
+    sum
+}
+
+/// 4-row blocked AVX2+FMA GEMV `y = M * x` (reusing `vx = load_f64x4(x, off)` across 4 rows).
+#[inline(never)]
+pub fn daqp_m_times_opt(m: &[f64], x: &[f64], rows: usize, n: usize, y: &mut [f64])
+    requires {
+        (rows ≤ 4096)
+        × (n ≤ 4096)
+        × (rows * n ≤ length m.now)
+        × (n ≤ length x.now)
+        × (rows ≤ length y.old)
+    }
+    ensures len { length y.new ≡ length y.old }
+    ensures rows_ok {
+        (r : ℕ) → r < rows →
+            specs.clane_f64 y.new r ≡ specs.daqp_dot_simd4_fma64 m.now x.now (r * n) 0 n
+    }
+{
+    let chunks = n / 4;
+    let start = chunks * 4;
+    let rem = n - start;
+    let mut row: usize = 0;
+    while row + 4 <= rows {
+        let r0 = row * n;
+        let r1 = r0 + n;
+        let r2 = r1 + n;
+        let r3 = r2 + n;
+        prove! { r3 + n ≤ rows * n };
+        prove! { (r1 ≡ (row + 1) * n) × (r2 ≡ (row + 2) * n) × (r3 ≡ (row + 3) * n) };
+        let mut s0 = f64x4::splat(0.0);
+        let mut s1 = f64x4::splat(0.0);
+        let mut s2 = f64x4::splat(0.0);
+        let mut s3 = f64x4::splat(0.0);
+        let mut b: usize = 0;
+        while b < chunks {
+            let off = b * 4;
+            let vx = load_f64x4(x, off);
+            s0 = fir_mac_fma_f64x4(s0, load_f64x4(m, r0 + off), vx);
+            s1 = fir_mac_fma_f64x4(s1, load_f64x4(m, r1 + off), vx);
+            s2 = fir_mac_fma_f64x4(s2, load_f64x4(m, r2 + off), vx);
+            s3 = fir_mac_fma_f64x4(s3, load_f64x4(m, r3 + off), vx);
+            b += 1;
+        }
+        let mut sum0 = hsum_f64x4(s0);
+        let mut sum1 = hsum_f64x4(s1);
+        let mut sum2 = hsum_f64x4(s2);
+        let mut sum3 = hsum_f64x4(s3);
+        let mut t: usize = 0;
+        while t < rem {
+            let xk = x[start + t];
+            sum0 = fir_mac_fma64(sum0, m[r0 + start + t], xk);
+            sum1 = fir_mac_fma64(sum1, m[r1 + start + t], xk);
+            sum2 = fir_mac_fma64(sum2, m[r2 + start + t], xk);
+            sum3 = fir_mac_fma64(sum3, m[r3 + start + t], xk);
+            t += 1;
+        }
+        store_f64x4(y, row, f64x4::from_array([sum0, sum1, sum2, sum3]));
+        row += 4;
+    }
+    while row < rows {
+        y[row] = daqp_row_dot_opt(m, row * n, x, n);
+        row += 1;
+    }
+}
+
+/// 4-row blocked AVX2+FMA GEMV accumulation `y += M * x; y2 += M * x`.
+#[inline(never)]
+pub fn daqp_m_times_accum_opt(
+    m: &[f64],
+    x: &[f64],
+    rows: usize,
+    n: usize,
+    y: &mut [f64],
+    y2: &mut [f64],
+)
+    requires {
+        (rows ≤ 4096)
+        × (n ≤ 4096)
+        × (rows * n ≤ length m.now)
+        × (n ≤ length x.now)
+        × (rows ≤ length y.old)
+        × (rows ≤ length y2.old)
+    }
+    ensures len {
+        (length y.new ≡ length y.old)
+        × (length y2.new ≡ length y2.old)
+    }
+    ensures y_ok {
+        (r : ℕ) → r < rows →
+            specs.clane_f64 y.new r
+            ≡ add binary64 (specs.lane_f64 y.old r) (specs.daqp_dot_simd4_fma64 m.now x.now (r * n) 0 n)
+    }
+    ensures y2_ok {
+        (r : ℕ) → r < rows →
+            specs.clane_f64 y2.new r
+            ≡ add binary64 (specs.lane_f64 y2.old r) (specs.daqp_dot_simd4_fma64 m.now x.now (r * n) 0 n)
+    }
+{
+    let chunks = n / 4;
+    let start = chunks * 4;
+    let rem = n - start;
+    let mut row: usize = 0;
+    while row + 4 <= rows {
+        let r0 = row * n;
+        let r1 = r0 + n;
+        let r2 = r1 + n;
+        let r3 = r2 + n;
+        prove! { r3 + n ≤ rows * n };
+        prove! { (r1 ≡ (row + 1) * n) × (r2 ≡ (row + 2) * n) × (r3 ≡ (row + 3) * n) };
+        let mut s0 = f64x4::splat(0.0);
+        let mut s1 = f64x4::splat(0.0);
+        let mut s2 = f64x4::splat(0.0);
+        let mut s3 = f64x4::splat(0.0);
+        let mut b: usize = 0;
+        while b < chunks {
+            let off = b * 4;
+            let vx = load_f64x4(x, off);
+            s0 = fir_mac_fma_f64x4(s0, load_f64x4(m, r0 + off), vx);
+            s1 = fir_mac_fma_f64x4(s1, load_f64x4(m, r1 + off), vx);
+            s2 = fir_mac_fma_f64x4(s2, load_f64x4(m, r2 + off), vx);
+            s3 = fir_mac_fma_f64x4(s3, load_f64x4(m, r3 + off), vx);
+            b += 1;
+        }
+        let mut sum0 = hsum_f64x4(s0);
+        let mut sum1 = hsum_f64x4(s1);
+        let mut sum2 = hsum_f64x4(s2);
+        let mut sum3 = hsum_f64x4(s3);
+        let mut t: usize = 0;
+        while t < rem {
+            let xk = x[start + t];
+            sum0 = fir_mac_fma64(sum0, m[r0 + start + t], xk);
+            sum1 = fir_mac_fma64(sum1, m[r1 + start + t], xk);
+            sum2 = fir_mac_fma64(sum2, m[r2 + start + t], xk);
+            sum3 = fir_mac_fma64(sum3, m[r3 + start + t], xk);
+            t += 1;
+        }
+        let yv = load_f64x4(y, row).to_array();
+        let y2v = load_f64x4(y2, row).to_array();
+        store_f64x4(
+            y,
+            row,
+            f64x4::from_array([
+                add64(yv[0], sum0),
+                add64(yv[1], sum1),
+                add64(yv[2], sum2),
+                add64(yv[3], sum3),
+            ]),
+        );
+        store_f64x4(
+            y2,
+            row,
+            f64x4::from_array([
+                add64(y2v[0], sum0),
+                add64(y2v[1], sum1),
+                add64(y2v[2], sum2),
+                add64(y2v[3], sum3),
+            ]),
+        );
+        row += 4;
+    }
+    while row < rows {
+        let s = daqp_row_dot_opt(m, row * n, x, n);
+        y[row] = add64(y[row], s);
+        y2[row] = add64(y2[row], s);
+        row += 1;
+    }
+}
+
+#[test]
+fn test_daqp_dot_opt() {
+    let a = [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+    let b = [2.0_f64, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+    assert_eq!(daqp_dot4_scalar_opt(&a, &b), 40.0);
+    assert_eq!(daqp_dot_opt(&a, &b, 0), 0.0);
+    assert_eq!(daqp_dot_opt(&a, &b, 4), 40.0);
+    assert_eq!(daqp_dot_opt(&a, &b, 7), 168.0);
+
+    let r4 = daqp_dot4_rows_opt(
+        f64x4::from_array([1.0, 2.0, 3.0, 4.0]),
+        f64x4::from_array([1.0, 2.0, 3.0, 4.0]),
+        f64x4::from_array([1.0, 2.0, 3.0, 4.0]),
+        f64x4::from_array([1.0, 2.0, 3.0, 4.0]),
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+    )
+    .to_array();
+    assert_eq!(r4[0], 10.0);
+    assert_eq!(r4[3], 40.0);
+}
+
+#[test]
+fn test_daqp_m_times_opt() {
+    let m = [
+        1.0_f64, 2.0, 3.0, 4.0, 5.0,
+        2.0, 1.0, 0.0, -1.0, 3.0,
+        0.5, 0.5, 0.5, 0.5, 0.5,
+        -1.0, 0.0, 1.0, 0.0, -1.0,
+        3.0, 2.0, 1.0, 0.0, -1.0,
+    ];
+    let x = [1.0_f64, -1.0, 2.0, -2.0, 1.0];
+    let mut y = [0.0_f64; 5];
+    daqp_m_times_opt(&m, &x, 5, 5, &mut y);
+    assert_eq!(y[0], 2.0);
+    assert_eq!(y[1], 6.0);
+    assert_eq!(y[2], 0.5);
+    assert_eq!(y[3], 0.0);
+    assert_eq!(y[4], 2.0);
+}
+
+#[test]
+fn test_daqp_m_times_accum_opt() {
+    let m = [
+        1.0_f64, 2.0, 3.0, 4.0, 5.0,
+        2.0, 1.0, 0.0, -1.0, 3.0,
+        0.5, 0.5, 0.5, 0.5, 0.5,
+        -1.0, 0.0, 1.0, 0.0, -1.0,
+        3.0, 2.0, 1.0, 0.0, -1.0,
+    ];
+    let x = [1.0_f64, -1.0, 2.0, -2.0, 1.0];
+    let mut y = [2.0_f64; 5];
+    let mut y2 = [10.0_f64; 5];
+    daqp_m_times_accum_opt(&m, &x, 5, 5, &mut y, &mut y2);
+    assert_eq!(y[0], 4.0);
+    assert_eq!(y2[0], 12.0);
+    assert_eq!(y[4], 4.0);
+    assert_eq!(y2[4], 12.0);
+}

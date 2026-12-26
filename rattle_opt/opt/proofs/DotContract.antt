@@ -1,0 +1,118 @@
+-- Regime C mathematical contract for DAQP 4-way AVX2+FMA dot product and GEMV:
+--   1. Exact rational (ℚ) algebraic equivalence of 4-lane striped sum + scalar tail
+--      with sequential `dsp_core::dot_seq_q`, reusing `dsp_core::dot_4way_eq_seq_q`.
+--   2. Forward rounding-error bound for `dsp_core::dot4_fma64` via `Near`/`Estimate`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌/◌
+from Rattle.daqp_opt.specs use daqp_dot_tail_q
+from Rattle.dsp_core.specs.Dot use dot4_fma64, dot_lane4_q, dot_seq_q
+from Rattle.dsp_core.specs.Lemmas.DotAlgebra use dot_4way_eq_seq_q
+from Rattle.dsp_core.specs.Lemmas.ErrorFloats use IsFinite, huge, real, tiny
+from Rattle.dsp_core.specs.Lemmas.ErrorLinear use atom, follows, linear, ◌&◌, ◌≤±◌
+from Rattle.dsp_core.specs.Lemmas.Estimate use add_product, check, given, mul
+from Rattle.dsp_core.specs.Lemmas.Near use Near, Near-of-canon, Near-self, ulp
+from RattleIeee.Float use Float, binary64, canonicalize
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use whole, ◌*◌, ◌+◌, ◌≤◌
+from reals.Rational.Rat use ℚ, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- Sequential rational tail added onto `dot_seq_q x y start` equals `dot_seq_q x y (start +ℕ rem)`.
+pub daqp_dot_tail_eq_seq_q :
+    (x y : ℕ → ℚ) (start rem : ℕ)
+    → daqp_dot_tail_q x y (dot_seq_q x y start) start rem ≡ dot_seq_q x y (start +ℕ rem)
+daqp_dot_tail_eq_seq_q x y start zero =
+    let h0 : start ≡ start +ℕ zero = omega in
+    ap (dot_seq_q x y) h0
+daqp_dot_tail_eq_seq_q x y start (suc rem) =
+    let ih = daqp_dot_tail_eq_seq_q x y start rem in
+    let hs : suc (start +ℕ rem) ≡ start +ℕ suc rem = omega in
+    ap (λ acc. acc +ℚ x (start +ℕ rem) *ℚ y (start +ℕ rem)) ih
+    ∙ ap (dot_seq_q x y) hs
+
+-- Full 4-way striped sum over `b` chunks plus `rem` scalar tail equals sequential `dot_seq_q x y (b *ℕ 4 +ℕ rem)`.
+pub daqp_dot_4way_tail_eq_seq_q :
+    (x y : ℕ → ℚ) (b rem : ℕ)
+    → daqp_dot_tail_q x y
+        ((dot_lane4_q x y 0 b +ℚ dot_lane4_q x y 1 b)
+         +ℚ (dot_lane4_q x y 2 b +ℚ dot_lane4_q x y 3 b))
+        (b *ℕ 4) rem
+      ≡ dot_seq_q x y (b *ℕ 4 +ℕ rem)
+daqp_dot_4way_tail_eq_seq_q x y b rem =
+    let h4 = dot_4way_eq_seq_q x y b in
+    ap (λ acc. daqp_dot_tail_q x y acc (b *ℕ 4) rem) h4
+    ∙ daqp_dot_tail_eq_seq_q x y (b *ℕ 4) rem
+
+-- Arbitrary length `n` instantiated at `b = n / 4`, `rem = n % 4`.
+pub daqp_dot_4way_n_eq_seq_q :
+    (x y : ℕ → ℚ) (n : ℕ)
+    → daqp_dot_tail_q x y
+        ((dot_lane4_q x y 0 (n / 4) +ℚ dot_lane4_q x y 1 (n / 4))
+         +ℚ (dot_lane4_q x y 2 (n / 4) +ℚ dot_lane4_q x y 3 (n / 4)))
+        ((n / 4) *ℕ 4) (n % 4)
+      ≡ dot_seq_q x y n
+daqp_dot_4way_n_eq_seq_q x y n =
+    let hdiv : (n / 4) *ℕ 4 +ℕ n % 4 ≡ n = omega in
+    daqp_dot_4way_tail_eq_seq_q x y (n / 4) (n % 4)
+    ∙ ap (dot_seq_q x y) hdiv
+
+-- Row-offset lifting for `daqp_M_times` row `r` of width `n`.
+pub daqp_m_times_row_eq_q :
+    (m x : ℕ → ℚ) (row n : ℕ)
+    → daqp_dot_tail_q (λ k. m (row *ℕ n +ℕ k)) x
+        ((dot_lane4_q (λ k. m (row *ℕ n +ℕ k)) x 0 (n / 4)
+          +ℚ dot_lane4_q (λ k. m (row *ℕ n +ℕ k)) x 1 (n / 4))
+         +ℚ (dot_lane4_q (λ k. m (row *ℕ n +ℕ k)) x 2 (n / 4)
+             +ℚ dot_lane4_q (λ k. m (row *ℕ n +ℕ k)) x 3 (n / 4)))
+        ((n / 4) *ℕ 4) (n % 4)
+      ≡ dot_seq_q (λ k. m (row *ℕ n +ℕ k)) x n
+daqp_m_times_row_eq_q m x row n =
+    daqp_dot_4way_n_eq_seq_q (λ k. m (row *ℕ n +ℕ k)) x n
+
+-- Regime C forward rounding-error bound for 4-term fused FMA dot (`dsp_core::dot4_fma64`):
+-- 4 roundings of sizes `u, 2u, 3u, 4u` yield total forward error `≤ 10 * ulp binary64 * (s * t)`.
+mod _ where
+  unfolding follows
+
+  pub daqp_dot4_fma64_near :
+      (a0 a1 a2 a3 b0 b1 b2 b3 : Float) (s t : ℝ)
+      → IsFinite a0 → IsFinite a1 → IsFinite a2 → IsFinite a3
+      → IsFinite b0 → IsFinite b1 → IsFinite b2 → IsFinite b3
+      → (real a0 ≤± s) × (real a1 ≤± s) × (real a2 ≤± s) × (real a3 ≤± s)
+      → (real b0 ≤± t) × (real b1 ≤± t) × (real b2 ≤± t) × (real b3 ≤± t)
+      → (tiny ≤ s * t) × (whole 4 * (s * t) ≤ huge)
+      → Near (whole 4 * (s * t)) (whole 10 * ulp binary64 * (s * t))
+          (dot4_fma64 a0 a1 a2 a3 b0 b1 b2 b3)
+          (((real a0 * real b0 + real a1 * real b1) + real a2 * real b2) + real a3 * real b3)
+  daqp_dot4_fma64_near a0 a1 a2 a3 b0 b1 b2 b3 s t fa0 fa1 fa2 fa3 fb0 fb1 fb2 fb3 ba bb range =
+      let est = add_product binary64
+          (given (Near-self s a3 fa3 ba.3))
+          (given (Near-self t b3 fb3 bb.3))
+          (add_product binary64
+            (given (Near-self s a2 fa2 ba.2))
+            (given (Near-self t b2 fb2 bb.2))
+            (add_product binary64
+              (given (Near-self s a1 fa1 ba.1))
+              (given (Near-self t b1 fb1 bb.1))
+              (mul binary64
+                (given (Near-self s a0 fa0 ba.0))
+                (given (Near-self t b0 fb0 bb.0))))) in
+      check est (linear (ba.0 & ba.1 & ba.2 & ba.3 & bb.0 & bb.1 & bb.2 & bb.3 & range) (reify atom))
+
+  pub daqp_dot4_fma64_canon_near :
+      (res a0 a1 a2 a3 b0 b1 b2 b3 : Float) (s t : ℝ)
+      → canonicalize res ≡ dot4_fma64 a0 a1 a2 a3 b0 b1 b2 b3
+      → IsFinite a0 → IsFinite a1 → IsFinite a2 → IsFinite a3
+      → IsFinite b0 → IsFinite b1 → IsFinite b2 → IsFinite b3
+      → (real a0 ≤± s) × (real a1 ≤± s) × (real a2 ≤± s) × (real a3 ≤± s)
+      → (real b0 ≤± t) × (real b1 ≤± t) × (real b2 ≤± t) × (real b3 ≤± t)
+      → (tiny ≤ s * t) × (whole 4 * (s * t) ≤ huge)
+      → Near (whole 4 * (s * t)) (whole 10 * ulp binary64 * (s * t))
+          res
+          (((real a0 * real b0 + real a1 * real b1) + real a2 * real b2) + real a3 * real b3)
+  daqp_dot4_fma64_canon_near res a0 a1 a2 a3 b0 b1 b2 b3 s t eq
+      fa0 fa1 fa2 fa3 fb0 fb1 fb2 fb3 ba bb range =
+      Near-of-canon eq
+          (daqp_dot4_fma64_near a0 a1 a2 a3 b0 b1 b2 b3 s t
+              fa0 fa1 fa2 fa3 fb0 fb1 fb2 fb3 ba bb range)

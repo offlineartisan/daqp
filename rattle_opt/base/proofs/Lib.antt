@@ -1,0 +1,25 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from Rattle.daqp_base.specs use daqp_dot_seq64, lane_f64
+from Rattle.dsp_core.specs.Dot use fir_mac64
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from RattleIeee.Float use Float
+from native.List use elements, get_elem?-eq-get_or, lengths
+from std.List use List
+from std.Path use ap, ◌≡◌
+
+pub daqp_dot_seq64_step :
+    (v1 v2 : List Float) (o1 o2 k : ℕ)
+    → daqp_dot_seq64 v1 v2 o1 o2 (k + 1)
+      ≡ fir_mac64 (daqp_dot_seq64 v1 v2 o1 o2 k) (lane_f64 v1 (o1 + k)) (lane_f64 v2 (o2 + k))
+daqp_dot_seq64_step v1 v2 o1 o2 k =
+    let h : k + 1 ≡ suc k = omega in
+    ap (daqp_dot_seq64 v1 v2 o1 o2) h
+
+pub ruleset default_tactic =
+    ( with_elements, auto, canon, elements, lengths, get_elem?-eq-get_or
+    , at_set_same, at_set_other, daqp_dot_seq64_step )

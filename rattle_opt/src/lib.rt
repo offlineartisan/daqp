@@ -1,0 +1,117 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for verified DAQP baseline (`daqp_base`) and
+//! 4-row blocked AVX2+FMA (`daqp_opt`) kernels.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn daqp_rattle_dot_base(v1: &[f64], v2: &[f64], n: usize) -> f64
+    requires {
+        (n ≤ 65536)
+        × (n ≤ length v1.now)
+        × (n ≤ length v2.now)
+    }
+{
+    daqp_base::daqp_dot_base(v1, v2, n)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn daqp_rattle_m_times_base(
+    m: &[f64],
+    x: &[f64],
+    rows: usize,
+    n: usize,
+    y: &mut [f64],
+)
+    requires {
+        (rows ≤ 4096)
+        × (n ≤ 4096)
+        × (rows * n ≤ length m.now)
+        × (n ≤ length x.now)
+        × (rows ≤ length y.old)
+    }
+    ensures { length y.new ≡ length y.old }
+{
+    daqp_base::daqp_m_times_base(m, x, rows, n, y);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn daqp_rattle_m_times_accum_base(
+    m: &[f64],
+    x: &[f64],
+    rows: usize,
+    n: usize,
+    y: &mut [f64],
+    y2: &mut [f64],
+)
+    requires {
+        (rows ≤ 4096)
+        × (n ≤ 4096)
+        × (rows * n ≤ length m.now)
+        × (n ≤ length x.now)
+        × (rows ≤ length y.old)
+        × (rows ≤ length y2.old)
+    }
+    ensures {
+        (length y.new ≡ length y.old)
+        × (length y2.new ≡ length y2.old)
+    }
+{
+    daqp_base::daqp_m_times_accum_base(m, x, rows, n, y, y2);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn daqp_rattle_dot_opt(v1: &[f64], v2: &[f64], n: usize) -> f64
+    requires {
+        (n ≤ 65536)
+        × (n ≤ length v1.now)
+        × (n ≤ length v2.now)
+    }
+{
+    daqp_opt::daqp_dot_opt(v1, v2, n)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn daqp_rattle_m_times_opt(
+    m: &[f64],
+    x: &[f64],
+    rows: usize,
+    n: usize,
+    y: &mut [f64],
+)
+    requires {
+        (rows ≤ 4096)
+        × (n ≤ 4096)
+        × (rows * n ≤ length m.now)
+        × (n ≤ length x.now)
+        × (rows ≤ length y.old)
+    }
+    ensures { length y.new ≡ length y.old }
+{
+    daqp_opt::daqp_m_times_opt(m, x, rows, n, y);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn daqp_rattle_m_times_accum_opt(
+    m: &[f64],
+    x: &[f64],
+    rows: usize,
+    n: usize,
+    y: &mut [f64],
+    y2: &mut [f64],
+)
+    requires {
+        (rows ≤ 4096)
+        × (n ≤ 4096)
+        × (rows * n ≤ length m.now)
+        × (n ≤ length x.now)
+        × (rows ≤ length y.old)
+        × (rows ≤ length y2.old)
+    }
+    ensures {
+        (length y.new ≡ length y.old)
+        × (length y2.new ≡ length y2.old)
+    }
+{
+    daqp_opt::daqp_m_times_accum_opt(m, x, rows, n, y, y2);
+}

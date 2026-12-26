@@ -1,0 +1,129 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod DotContract
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from Rattle.daqp_opt.crate.needs use
+    daqp_m_times_accum_opt-loop-row-preserved-goal, daqp_m_times_opt-loop-row-preserved-goal
+from Rattle.daqp_opt.specs use clane_f64, daqp_dot_tail_fma64, daqp_lane4_fma64, lane_f64
+from Rattle.dsp_core.specs.Dot use fir_mac_fma64
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from RattleIeee.Float use Float, canonicalize
+from native.List use elements, get_elem?-eq-get_or, lengths
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ◌≡◌
+
+pub daqp_lane4_fma64_step :
+    (v1 v2 : List Float) (o1 o2 l b : ℕ)
+    → daqp_lane4_fma64 v1 v2 o1 o2 l (b + 1)
+      ≡ fir_mac_fma64
+          (daqp_lane4_fma64 v1 v2 o1 o2 l b)
+          (lane_f64 v1 (o1 + b * 4 + l))
+          (lane_f64 v2 (o2 + b * 4 + l))
+daqp_lane4_fma64_step v1 v2 o1 o2 l b =
+    let h : b + 1 ≡ suc b = omega in
+    ap (daqp_lane4_fma64 v1 v2 o1 o2 l) h
+
+pub daqp_dot_tail_fma64_step :
+    (v1 v2 : List Float) (o1 o2 : ℕ) (acc : Float) (start r : ℕ)
+    → daqp_dot_tail_fma64 v1 v2 o1 o2 acc start (r + 1)
+      ≡ fir_mac_fma64
+          (daqp_dot_tail_fma64 v1 v2 o1 o2 acc start r)
+          (lane_f64 v1 (o1 + start + r))
+          (lane_f64 v2 (o2 + start + r))
+daqp_dot_tail_fma64_step v1 v2 o1 o2 acc start r =
+    let h : r + 1 ≡ suc r = omega in
+    ap (daqp_dot_tail_fma64 v1 v2 o1 o2 acc start) h
+
+pub store4_rows_step :
+    (y_old y_new : List Float) (row : ℕ) (v0 v1 v2 v3 : Float) (spec : ℕ → Float)
+    → ((r : ℕ) → r < row → clane_f64 y_old r ≡ spec r)
+    → ((k : ℕ) → k < row → lane_f64 y_new k ≡ lane_f64 y_old k)
+    → ((l : ℕ) → l < 4 → lane_f64 y_new (row + l) ≡ lane_f64 (v0 ∷ v1 ∷ v2 ∷ v3 ∷ []) l)
+    → canonicalize v0 ≡ spec row
+    → canonicalize v1 ≡ spec (row + 1)
+    → canonicalize v2 ≡ spec (row + 2)
+    → canonicalize v3 ≡ spec (row + 3)
+    → (r : ℕ) → r < row + 4 → clane_f64 y_new r ≡ spec r
+store4_rows_step y_old y_new row v0 v1 v2 v3 spec hprev hbef hins e0 e1 e2 e3 r hr =
+    let c0 : (r < row) ⊎ (r ≡ row) ⊎ (r ≡ row + 1) ⊎ (r ≡ row + 2) ⊎ (r ≡ row + 3) = omega in
+    elim c0 [
+      inl lt ↦ grind (hprev r lt, hbef r lt, canon)
+    | inr c1 ↦ elim c1 [
+        inl h0 ↦ grind (hins 0 omega, e0, h0, elements, canon)
+      | inr c2 ↦ elim c2 [
+          inl h1 ↦ grind (hins 1 omega, e1, h1, elements, canon)
+        | inr c3 ↦ elim c3 [
+            inl h2 ↦ grind (hins 2 omega, e2, h2, elements, canon)
+          | inr h3 ↦ grind (hins 3 omega, e3, h3, elements, canon)
+          ]
+        ]
+      ]
+    ]
+
+pub ruleset default_tactic =
+    ( with_elements, auto, canon, lanes, elements, lengths, get_elem?-eq-get_or
+    , at_set_same, at_set_other, daqp_lane4_fma64_step, daqp_dot_tail_fma64_step )
+
+pub daqp_m_times_opt-loop-row-preserved {𝓁} : daqp_m_times_opt-loop-row-preserved-goal {𝓁}
+daqp_m_times_opt-loop-row-preserved known =
+    ( omega
+    , grind (known.store_f64x4.ensures.len, known.loop-row.invariant.1)
+    , λ r hr.
+        store4_rows_step
+          known.loop-row.y known.borrow-store_f64x4.new known.loop-row.row
+          known.loop-t.sum0 known.loop-t.sum1 known.loop-t.sum2 known.loop-t.sum3
+          (λ i. Rattle.daqp_opt.specs.daqp_dot_simd4_fma64 known.args.m.now known.args.x.now (i * known.args.n) 0 known.args.n)
+          known.loop-row.invariant.2
+          known.store_f64x4.ensures.before
+          (λ l hl. grind (known.store_f64x4.ensures.inside l hl, known.from_array.ensures.value))
+          (grind (known.loop-t.invariant.1, known.r0.is, known.chunks.is, known.start.is, known.rem.is))
+          (grind (known.loop-t.invariant.2, known.prove-2, known.chunks.is, known.start.is, known.rem.is))
+          (grind (known.loop-t.invariant.3, known.prove-2, known.chunks.is, known.start.is, known.rem.is))
+          (grind (known.loop-t.invariant.4, known.prove-2, known.chunks.is, known.start.is, known.rem.is))
+          r (omega hr)
+    )
+
+pub daqp_m_times_accum_opt-loop-row-preserved {𝓁} : daqp_m_times_accum_opt-loop-row-preserved-goal {𝓁}
+daqp_m_times_accum_opt-loop-row-preserved known =
+    ( omega
+    , grind (known.store_f64x4.ensures.len, known.loop-row.invariant.1)
+    , grind (known.store_f64x4-2.ensures.len, known.loop-row.invariant.2)
+    , λ r hr.
+        store4_rows_step
+          known.loop-row.y known.borrow-store_f64x4.new known.loop-row.row
+          known.add64.result known.add64-2.result known.add64-3.result known.add64-4.result
+          (λ i. RattleIeee.Arithmetic.add RattleIeee.Float.binary64
+                  (lane_f64 known.args.y.old i)
+                  (Rattle.daqp_opt.specs.daqp_dot_simd4_fma64 known.args.m.now known.args.x.now (i * known.args.n) 0 known.args.n))
+          known.loop-row.invariant.3
+          known.store_f64x4.ensures.before
+          (λ l hl. grind (known.store_f64x4.ensures.inside l hl, known.from_array.ensures.value))
+          (grind only (known.add64.ensures.value, known.element-yv.is, known.load_f64x4-5.ensures.value 0 omega, known.to_array-yv.ensures.value, known.loop-row.invariant.4 (known.loop-row.row + 0) omega, known.loop-t.invariant.0, known.loop-t-test.is, known.loop-t.invariant.1, known.r0.is, known.chunks.is, known.start.is, known.rem.is, get_elem?-eq-get_or, canon, elements))
+          (grind only (known.add64-2.ensures.value, known.element-yv-2.is, known.load_f64x4-5.ensures.value 1 omega, known.to_array-yv.ensures.value, known.loop-row.invariant.4 (known.loop-row.row + 1) omega, known.loop-t.invariant.0, known.loop-t-test.is, known.loop-t.invariant.2, known.prove-2, known.chunks.is, known.start.is, known.rem.is, get_elem?-eq-get_or, canon, elements))
+          (grind only (known.add64-3.ensures.value, known.element-yv-3.is, known.load_f64x4-5.ensures.value 2 omega, known.to_array-yv.ensures.value, known.loop-row.invariant.4 (known.loop-row.row + 2) omega, known.loop-t.invariant.0, known.loop-t-test.is, known.loop-t.invariant.3, known.prove-2, known.chunks.is, known.start.is, known.rem.is, get_elem?-eq-get_or, canon, elements))
+          (grind only (known.add64-4.ensures.value, known.element-yv-4.is, known.load_f64x4-5.ensures.value 3 omega, known.to_array-yv.ensures.value, known.loop-row.invariant.4 (known.loop-row.row + 3) omega, known.loop-t.invariant.0, known.loop-t-test.is, known.loop-t.invariant.4, known.prove-2, known.chunks.is, known.start.is, known.rem.is, get_elem?-eq-get_or, canon, elements))
+          r (omega hr)
+    , λ r hr. grind (known.store_f64x4.ensures.after r (omega hr), known.loop-row.invariant.4 r (omega hr))
+    , λ r hr.
+        store4_rows_step
+          known.loop-row.y2 known.borrow-store_f64x4-2.new known.loop-row.row
+          known.add64-5.result known.add64-6.result known.add64-7.result known.add64-8.result
+          (λ i. RattleIeee.Arithmetic.add RattleIeee.Float.binary64
+                  (lane_f64 known.args.y2.old i)
+                  (Rattle.daqp_opt.specs.daqp_dot_simd4_fma64 known.args.m.now known.args.x.now (i * known.args.n) 0 known.args.n))
+          known.loop-row.invariant.5
+          known.store_f64x4-2.ensures.before
+          (λ l hl. grind (known.store_f64x4-2.ensures.inside l hl, known.from_array-2.ensures.value))
+          (grind only (known.add64-5.ensures.value, known.element-y2v.is, known.load_f64x4-6.ensures.value 0 omega, known.to_array-y2v.ensures.value, known.loop-row.invariant.6 (known.loop-row.row + 0) omega, known.loop-t.invariant.0, known.loop-t-test.is, known.loop-t.invariant.1, known.r0.is, known.chunks.is, known.start.is, known.rem.is, get_elem?-eq-get_or, canon, elements))
+          (grind only (known.add64-6.ensures.value, known.element-y2v-2.is, known.load_f64x4-6.ensures.value 1 omega, known.to_array-y2v.ensures.value, known.loop-row.invariant.6 (known.loop-row.row + 1) omega, known.loop-t.invariant.0, known.loop-t-test.is, known.loop-t.invariant.2, known.prove-2, known.chunks.is, known.start.is, known.rem.is, get_elem?-eq-get_or, canon, elements))
+          (grind only (known.add64-7.ensures.value, known.element-y2v-3.is, known.load_f64x4-6.ensures.value 2 omega, known.to_array-y2v.ensures.value, known.loop-row.invariant.6 (known.loop-row.row + 2) omega, known.loop-t.invariant.0, known.loop-t-test.is, known.loop-t.invariant.3, known.prove-2, known.chunks.is, known.start.is, known.rem.is, get_elem?-eq-get_or, canon, elements))
+          (grind only (known.add64-8.ensures.value, known.element-y2v-4.is, known.load_f64x4-6.ensures.value 3 omega, known.to_array-y2v.ensures.value, known.loop-row.invariant.6 (known.loop-row.row + 3) omega, known.loop-t.invariant.0, known.loop-t-test.is, known.loop-t.invariant.4, known.prove-2, known.chunks.is, known.start.is, known.rem.is, get_elem?-eq-get_or, canon, elements))
+          r (omega hr)
+    , λ r hr. grind (known.store_f64x4-2.ensures.after r (omega hr), known.loop-row.invariant.6 r (omega hr))
+    )
